@@ -31,10 +31,12 @@ fn spots_select_move_edit_refresh_and_delete() {
     // a remove spot gets a resolved source (a pin to show) and is selected
     let r = s.execute("spot.add", &json!({"points": [[0.4, 0.5]], "size": 0.02})).unwrap();
     assert_eq!(r["index"], 0);
+    assert_eq!(r["sourceResolved"], true);
     assert_eq!(s.active_spot, Some(0));
     let src0 = spots(&s)[0].source_offset.expect("automatic source resolved");
     assert!(src0.x.hypot(src0.y) > 0.02, "the source is outside the spot: {src0:?}");
-    s.execute("spot.add", &json!({"mode": "clone", "points": [[0.7, 0.3]], "source": [0.1, 0.0]})).unwrap();
+    let r = s.execute("spot.add", &json!({"mode": "clone", "points": [[0.7, 0.3]], "source": [0.1, 0.0]})).unwrap();
+    assert_eq!(r["sourceResolved"], true);
     assert_eq!(s.active_spot, Some(1));
     assert_eq!(s.execute("library.state", &json!({})).unwrap()["activeSpot"], 1);
     // select
@@ -88,7 +90,7 @@ fn spot_commands_act_on_the_photo_id_names_whatever_is_active() {
     assert_eq!((b_spots.len(), b_selected), (1, Some(0)));
 
     let r = s.execute("spot.add", &json!({"id": a.0, "mode": "heal", "points": [[0.4, 0.5]], "size": 0.02})).unwrap();
-    assert_eq!(r["index"], 0);
+    assert_eq!((&r["index"], &r["sourceResolved"]), (&json!(0), &json!(true)));
     assert_eq!(on(&s, a).len(), 1, "the spot is on the named photo");
     assert!(on(&s, a)[0].source_offset.is_some(), "with its automatic source");
     assert!(s.execute("spot.update", &json!({"id": a.0, "size": 0.03})).is_err(), "the selected spot is the active photo's");
@@ -101,7 +103,15 @@ fn spot_commands_act_on_the_photo_id_names_whatever_is_active() {
     assert_eq!((on(&s, b), s.active_spot, s.active()), (b_spots.clone(), b_selected, Some(b)), "the active photo is untouched");
     s.execute("spot.delete", &json!({"id": a.0, "index": 0})).unwrap();
     assert!(on(&s, a).is_empty());
+    // a spot without a source is saved and said on a named photo too, and a fill needs none
+    let r = s.execute("spot.add", &json!({"id": a.0, "points": [[-1.0, 0.5]]})).unwrap();
+    assert_eq!((&r["index"], &r["sourceResolved"], on(&s, a)[0].source_offset), (&json!(0), &json!(false), None));
+    let r = s.execute("spot.add", &json!({"id": a.0, "mode": "fill", "points": [[0.4, 0.5]]})).unwrap();
+    assert_eq!((&r["index"], r.get("sourceResolved")), (&json!(1), None));
     assert_eq!((on(&s, b), s.active_spot), (b_spots, b_selected));
+    for _ in 0..2 {
+        s.execute("spot.delete", &json!({"id": a.0, "index": 0})).unwrap();
+    }
 
     // with no active photo, a named one is still edited; an unknown one is refused
     s.selection = Default::default();
@@ -111,9 +121,20 @@ fn spot_commands_act_on_the_photo_id_names_whatever_is_active() {
 }
 
 #[test]
+fn adding_a_spot_without_a_fixed_source_reports_it_and_saves_the_spot() {
+    let mut s = Session::with_demo();
+    let r = s.execute("spot.add", &json!({"points": [[-1.0, 0.5]]})).unwrap();
+    assert_eq!(r["index"], 0);
+    assert_eq!(r["sourceResolved"], false);
+    assert_eq!(s.active_spot, Some(0));
+    assert!(spots(&s)[0].source_offset.is_none());
+}
+
+#[test]
 fn a_content_aware_spot_has_no_source() {
     let mut s = Session::with_demo();
-    s.execute("spot.add", &json!({"mode": "fill", "points": [[0.4, 0.5]], "size": 0.03})).unwrap();
+    let r = s.execute("spot.add", &json!({"mode": "fill", "points": [[0.4, 0.5]], "size": 0.03})).unwrap();
+    assert!(r.get("sourceResolved").is_none());
     let sp = &spots(&s)[0];
     assert_eq!((sp.mode, sp.source_offset), (lightcraft_develop::SpotMode::Fill, None));
     assert_eq!(serde_json::to_value(sp).unwrap()["mode"], "fill");
