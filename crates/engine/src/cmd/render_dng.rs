@@ -224,6 +224,9 @@ pub fn apply(s: &mut Session, r: Rendered) -> Result<Value> {
     let new: Vec<PhotoId> = rendered.iter().filter_map(|v| v["id"].as_u64()).map(PhotoId).collect();
     if !new.is_empty() {
         s.selection = crate::Selection { active: new.first().copied(), ids: new };
+        // (both are indices into the photo shown before)
+        s.active_mask = None;
+        s.active_spot = None;
     }
     Ok(json!({"rendered": rendered, "failed": failed, "cancelled": cancelled}))
 }

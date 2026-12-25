@@ -189,6 +189,30 @@ fn a_reused_render_that_was_unstacked_is_stacked_again() {
     assert_eq!((st.top(), st.photos.contains(&originals[0])), (dng, true));
 }
 
+/// Selecting the render drops the spot and mask chosen on the original: `spot.delete` without an index must not take a
+/// spot of the DNG nobody selected there.
+#[test]
+fn a_reused_render_does_not_keep_the_originals_selected_spot() {
+    let dir = temp_dir("spot");
+    let (mut s, originals) = library_with(&dir.0, &["a.png"]);
+    let spot = json!({"mode": "heal", "points": [[0.5, 0.5]], "source": [0.2, 0.0]});
+    s.execute("library.select", &json!({"ids": [originals[0].0]})).unwrap();
+    s.execute("spot.add", &spot).unwrap();
+    let dng = PhotoId(s.execute("photo.renderDng", &json!({})).unwrap()["rendered"][0]["id"].as_u64().unwrap());
+    // (the DNG gets a spot of its own, at the index the original's has)
+    s.execute("library.select", &json!({"ids": [dng.0]})).unwrap();
+    s.execute("spot.add", &spot).unwrap();
+    s.execute("library.select", &json!({"ids": [originals[0].0]})).unwrap();
+    s.execute("spot.select", &json!({"index": 0})).unwrap();
+    s.active_mask = Some(0);
+
+    let again = s.execute("photo.renderDng", &json!({})).unwrap();
+    assert_eq!((again["rendered"][0]["id"].as_u64(), again["rendered"][0]["reused"].as_bool()), (Some(dng.0), Some(true)), "{again}");
+    assert_eq!((s.selection.active, s.active_spot, s.active_mask), (Some(dng), None, None));
+    assert!(s.execute("spot.delete", &json!({})).is_err(), "no spot is selected on the DNG");
+    assert_eq!(s.develop_of(dng).unwrap().spots.len(), 1);
+}
+
 /// A reused render that someone put in another stack is left there, and the result says it isn't
 /// on its original.
 #[test]
