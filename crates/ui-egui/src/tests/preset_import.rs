@@ -256,20 +256,27 @@ fn a_zip_entry_that_cant_be_unpacked_is_reported_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// #6073: a zip the preset half read nothing from is left out only when each entry it names has a row already. A zip
-/// that changed between the two halves' reads can name fewer entries than the rows do; one with an entry not said yet
-/// stays, and an entry's own name can hold the separator.
+/// #6073: a zip that gives nothing, with an entry both halves of the import fail on and one only the preset half reads:
+/// each failure is given once across both `failed` lists. Before, the preset half joined them into one reason for the
+/// whole zip, which repeated the entry the profile half had said.
 #[test]
-fn a_zips_reason_is_said_already_when_each_of_its_entries_is() {
-    let rows = ["/a/pack.zip/one.xmp: truncated", "/a/pack.zip/two; three.xmp: truncated", "/b/pack.zip/four.xmp: truncated"];
-    let said = std::collections::HashSet::from(rows);
-    let longest = rows.iter().map(|r| r.len()).max().unwrap();
-    let every = |reason: &str| crate::menus::every_entry_said("/a/pack.zip", reason, &said, longest);
-    assert!(every("one.xmp: truncated"), "fewer entries than the rows");
-    assert!(every("two; three.xmp: truncated; one.xmp: truncated"), "a name with the separator, and another order");
-    assert!(!every("one.xmp: truncated; five.lrtemplate: no settings"), "an entry not said yet");
-    assert!(!every("four.xmp: truncated"), "another zip's entry");
-    assert!(!every("not a zip file") && !every(""), "no entry named");
+fn a_zip_that_gives_nothing_says_each_failure_once() {
+    let dir = temp_dir("zipnothing");
+    let zip = dir.join("nothing.zip");
+    let entries = [("Pack/cut.xmp", look_file("Entry Cut", "EEEE0002"), true), ("Pack/bad.lrtemplate", "not a template".to_string(), false)];
+    std::fs::write(&zip, zip_with(&entries.each_ref().map(|(name, text, cut)| (*name, text.as_str(), *cut)))).unwrap();
+    let mut h = app();
+    let r = import(&mut h, &[&zip]);
+    assert_eq!(r["ok"], true, "{r}");
+    let reply = &r["result"];
+    let failed = [&reply["failed"], &reply["profiles"]["failed"]].map(|f| f.as_array().cloned().unwrap_or_default()).concat();
+    let mut names: Vec<&str> = failed.iter().filter_map(|f| f[0].as_str()?.rsplit('/').next()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["bad.lrtemplate", "cut.xmp"], "a row for each entry: {reply}");
+    let text = serde_json::to_string(&failed).unwrap();
+    assert!(text.matches("cut.xmp").count() == 1 && text.matches("bad.lrtemplate").count() == 1, "and no other mention: {text}");
+    assert_eq!(toast(&h).matches("cut.xmp").count(), 1, "{}", toast(&h));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A profile XMP file `name` in `group`, with `uuid` (none when empty).

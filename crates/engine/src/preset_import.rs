@@ -648,10 +648,8 @@ pub(crate) fn build(props: &Props, values: &crate::crs_masks::Values, name: Stri
 pub fn read_presets(name: &str, bytes: &[u8], group: Option<String>) -> Result<Vec<Imported>, String> {
     let read = read_presets_and_profiles(name, bytes, group);
     let presets = read.presets?;
-    if presets.is_empty()
-        && let Some((entry, e)) = read.entry_errors.first()
-    {
-        return Err(format!("{entry}: {e}"));
+    if presets.is_empty() && !read.entry_errors.is_empty() {
+        return Err(read.entry_errors.iter().map(|(entry, e)| format!("{entry}: {e}")).collect::<Vec<_>>().join("; "));
     }
     if presets.is_empty() && !read.profiles.is_empty() {
         return Err("a profile, not a preset (Import Profiles reads it)".into());
@@ -661,11 +659,12 @@ pub fn read_presets(name: &str, bytes: &[u8], group: Option<String>) -> Result<V
 
 /// What [`read_presets_and_profiles`] found in one file.
 pub struct ReadFile {
-    /// Its presets (`Err`: none could be read, and why).
+    /// Its presets (`Err`: none could be read, and why; a zip whose entries each failed gives none, and the reasons in
+    /// [`ReadFile::entry_errors`]).
     pub presets: Result<Vec<Imported>, String>,
     /// The profiles written as XMP among them, given even when the presets fail.
     pub profiles: Vec<crate::look_profiles::LookFile>,
-    /// The entries of a zip (or a Luminar pack) that couldn't be read while others could: `(path
+    /// The entries of a zip that couldn't be read, and those of a Luminar pack that couldn't while others could: `(path
     /// inside the zip, reason)`. Each is a failure of its own, reported next to what the zip gave.
     pub entry_errors: Vec<(String, String)>,
 }
@@ -749,15 +748,11 @@ fn read(
                     Err(e) => errors.push((inner, e)),
                 }
             }
-            // nothing could be read (and no mask effect was taken): the archive fails, with each entry's reason
-            if out.is_empty() && profiles.len() == profiles_before && !local {
-                return Err(if errors.is_empty() {
-                    "no presets in this archive".into()
-                } else {
-                    errors.iter().map(|(i, e)| format!("{i}: {e}")).collect::<Vec<_>>().join("; ")
-                });
+            // nothing to read (and no mask effect was taken): the archive itself is the failure
+            if out.is_empty() && profiles.len() == profiles_before && !local && errors.is_empty() {
+                return Err("no presets in this archive".into());
             }
-            // else what could be read is given, and each damaged entry is a failure of its own
+            // else what could be read is given, and each damaged entry is a failure of its own, also when none could
             entry_errors.extend(errors);
             Ok(out)
         }
