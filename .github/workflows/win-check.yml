@@ -1,0 +1,44 @@
+# Temporary, on a branch of this fork only: runs the import tests of storytold/lightcraft#7499 on Windows.
+name: Windows check
+on:
+  push:
+    branches: [win-check-6848]
+permissions:
+  contents: read
+jobs:
+  import-tests:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust and nasm
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
+          choco install nasm -y --no-progress
+          echo "C:\\Program Files\\NASM" >> "$GITHUB_PATH"
+      - name: The new test
+        run: cargo test --locked -p lightcraft-engine --lib -- a_moves_copy_is_held_until_its_original_is_removed
+      - name: Import, sidecar, undo and trash tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p lightcraft-engine --lib -- import sidecar undo trash
+      - name: Without the fix the new test fails
+        if: ${{ !cancelled() }}
+        run: |
+          f=crates/engine/src/import_move.rs
+          sed -i 's/copy\.as_ref()\.is_some_and(HeldFile::still_there_or_alike)/copy.is_some_and(|c| c.still_there_or_alike())/' "$f"
+          if git diff --quiet -- "$f"; then echo "the line to undo was not found"; exit 1; fi
+          cargo test --locked -p lightcraft-engine --lib --no-run
+          if cargo test --locked -p lightcraft-engine --lib -- a_moves_copy_is_held_until_its_original_is_removed; then
+            echo "the test passes without the fix"; exit 1
+          fi
